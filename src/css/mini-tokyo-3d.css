@@ -56,6 +56,121 @@
 .mini-tokyo-3d #time {
     font-size: 150%;
 }
+.mini-tokyo-3d .season-clock-button {
+    width: 100%;
+    padding: 0;
+    border: 0;
+    border-radius: 6px;
+    color: #fff;
+    background: transparent;
+    cursor: pointer;
+    text-align: center;
+}
+.mini-tokyo-3d .season-clock-button .active-season {
+    display: block;
+    margin-top: 1px;
+    color: #ddd;
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: .04em;
+}
+.mini-tokyo-3d .season-selector {
+    width: 190px;
+    margin-top: 8px;
+    padding-top: 8px;
+    border-top: solid 1px #777;
+}
+.mini-tokyo-3d .season-selector button {
+    min-height: 30px;
+    padding: 4px 7px;
+    border: solid 1px #777;
+    border-radius: 6px;
+    color: #fff;
+    background-color: transparent;
+    cursor: pointer;
+}
+.mini-tokyo-3d .season-selector > button:first-child,
+.mini-tokyo-3d .season-selector .season-return {
+    width: 100%;
+}
+.mini-tokyo-3d .season-buttons {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 5px;
+    margin: 5px 0;
+}
+.mini-tokyo-3d .season-selector button.active {
+    border-color: #fff;
+    background-color: rgba(255, 255, 255, .22);
+    font-weight: 600;
+}
+.mini-tokyo-3d .season-status,
+.mini-tokyo-3d .season-mode-hint {
+    display: block;
+    margin-top: 5px;
+    color: #ddd;
+    font-size: 11px;
+    text-align: center;
+}
+.mini-tokyo-3d .season-error {
+    color: #ffb3b3;
+}
+.mini-tokyo-3d .season-return {
+    margin-top: 5px;
+}
+.mini-tokyo-3d .time-preview {
+    width: 190px;
+    margin-top: 8px;
+    padding-top: 8px;
+    border-top: solid 1px #777;
+}
+.mini-tokyo-3d .time-preview-header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+}
+.mini-tokyo-3d .time-preview-indicator {
+    color: #ffd27d;
+    font-size: 10px;
+    font-weight: 600;
+    letter-spacing: .04em;
+    text-transform: uppercase;
+}
+.mini-tokyo-3d #time-preview-value,
+.mini-tokyo-3d #time-preview-edit-button {
+    color: #fff;
+    font-size: 16px;
+    font-weight: 600;
+}
+.mini-tokyo-3d #time-preview-edit-button {
+    padding: 2px 6px;
+    border: solid 1px #777;
+    border-radius: 6px;
+    background: transparent;
+    cursor: pointer;
+}
+.mini-tokyo-3d #time-preview-slider {
+    width: 100%;
+    height: 24px;
+    margin: 4px 0 0;
+    accent-color: #fff;
+    cursor: pointer;
+}
+.mini-tokyo-3d .time-preview-actions {
+    width: 190px;
+    margin-bottom: 0;
+}
+.mini-tokyo-3d .time-preview + .clock-button,
+.mini-tokyo-3d .clock-button.time-preview-actions {
+    margin-top: 8px;
+}
+.mini-tokyo-3d .time-preview-error {
+    margin-top: 6px;
+    color: #ffb3b3;
+    font-size: 11px;
+}
 .mini-tokyo-3d .clock-controller {
     width: 100%;
     margin-bottom: 10px;

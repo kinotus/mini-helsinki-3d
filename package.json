@@ -47,7 +47,9 @@
     "test-helsinki-precipitation": "node --test plugins/mt3d-plugin-helsinki-precipitation/test/*.test.mjs",
     "test-helsinki-realtime": "node --test scripts/test-helsinki-realtime.mjs",
     "test-helsinki-stop-bundling": "node --test scripts/test-helsinki-stop-bundling.mjs",
-    "test-helsinki-water-bus": "node --test scripts/test-helsinki-water-bus.mjs"
+    "test-helsinki-water-bus": "node --test scripts/test-helsinki-water-bus.mjs",
+    "test-seasons": "node --test scripts/test-seasons.mjs",
+    "test-time-preview": "node --test scripts/test-time-preview.mjs"
   },
   "dependencies": {
     "@deck.gl/core": "^8.9.36",
