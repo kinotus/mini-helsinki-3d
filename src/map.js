@@ -16,6 +16,8 @@ import * as helpersMapbox from './helpers/helpers-mapbox';
 import {getStopMunicipality} from './helpers/helpers-gtfs';
 import {getRealtimeVehicleMinZoom, getRouteMinZoom, getTransitMinZoom} from './helpers/helpers-transit.mjs';
 import {normalizeServiceAlerts, normalizeVehiclePositions, resolveHslTrip} from './helpers/helpers-hsl-rt.mjs';
+import {getSeasonState, getSeasonStylePath, validateSeasonStyle} from './helpers/helpers-season.mjs';
+import {getEffectiveLayerVisibility, getOperatingDateParts, getPreviewTimestamp, normalizePreviewMinutes} from './helpers/helpers-time-preview.mjs';
 import * as helpersWebgl from './helpers/helpers-webgl';
 import {GeoJsonLayer, GlowCompositeLayer, RailwayGlowLayer, RailwayStatusGlowLayer, STROKE_WIDTH_SCALE_STOPS, StationGlowLayer, ThreeLayer, Tile3DLayer, TrafficLayer, ZoomWidthScaleExtension} from './layers';
 import {isExpired, loadBusData, loadDictionary, loadDynamicBusData, loadDynamicFlightData, loadDynamicTrainData, loadGtfsRealtimeData, loadStaticData, loadTimetableData, updateOdptUrl} from './loader';
@@ -139,11 +141,17 @@ export default class extends Evented {
             trackingMode: configs.defaultTrackingMode,
             ecoMode: configs.defaultEcoMode,
             ecoFrameRate: configs.defaultEcoFrameRate,
-            profile: 'tokyo'
+            profile: 'tokyo',
+            season: null
         }, options);
 
         me.lang = helpers.getLang(options.lang);
         me.profile = options.profile;
+        if (me.isHelsinkiProfile()) {
+            me.season = getSeasonState(options.season);
+            me._seasonStyleCache = new Map();
+            me._seasonSwitching = false;
+        }
         me.helsinkiLayerVisibility = new Map([
             ['routes', 'visible'],
             ['stops', 'visible'],
@@ -191,6 +199,12 @@ export default class extends Evented {
         me.ecoFrameRate = options.ecoFrameRate;
 
         me.lastDynamicUpdate = {};
+        me.timeOfDayPreview = {
+            active: false,
+            date: null,
+            minutes: null,
+            time: null
+        };
         me.transitMinZoom = options.transitMinZoom;
         me.lastRepaint = 0;
         me.frameRateFactor = 1;
@@ -199,7 +213,11 @@ export default class extends Evented {
         options.container = initContainer(me.container);
 
         // This style overrides the option
-        options.style = helpers.resolveAssetUrl('assets/style.json');
+        options.style = helpers.resolveAssetUrl(me.isHelsinkiProfile() ?
+            getSeasonStylePath(me.season.activeSeason) : 'assets/style.json');
+        if (me.isHelsinkiProfile()) {
+            me._seasonStyleUrl = options.style;
+        }
 
         if (me.isHelsinkiProfile() || !options.configControl) {
             options.customAttribution = helpers.flat([
@@ -266,7 +284,14 @@ export default class extends Evented {
                     // stick, so they are correct from the first frame and still present
                     // when initialize() enables plugins that read them via getLight().
                     Promise.resolve().then(() => {
-                        const now = me.clock.getTime();
+                        if (me.isHelsinkiProfile()) {
+                            const style = me.map.getStyle();
+
+                            me._seasonBaseLayerIds = new Set(style.layers.map(layer => layer.id));
+                            me._seasonBaseSourceIds = new Set(Object.keys(style.sources));
+                            me._seasonBaseModelIds = new Set(Object.keys(style.models || {}));
+                        }
+                        const now = me.getEffectiveLightingTime();
 
                         helpersMapbox.setSunlight(me.map, now, me.viewMode === 'ground' ? 1 : 0);
                         me.lastSunlightCenter = me.map.getCenter();
@@ -289,6 +314,20 @@ export default class extends Evented {
         me.refreshPortData();
         me.refreshWaterBusData();
         me.refreshRealtimeData();
+        if (me.isHelsinkiProfile()) {
+            me._loadSeasonStyle(me.season.activeSeason)
+                .then(style => (me._activeSeasonStyle = style))
+                .catch(error => console.error('Failed to load the active season style', error));
+            me._onSeasonVisibilityChanged = () => {
+                if (!document.hidden) {
+                    me.refreshAutomaticSeason();
+                }
+            };
+            document.addEventListener('visibilitychange', me._onSeasonVisibilityChanged);
+            me._seasonRefreshTimer = window.setInterval(() => {
+                me.refreshAutomaticSeason();
+            }, 60000);
+        }
     }
 
     /**
@@ -559,6 +598,104 @@ export default class extends Evented {
         return this.clockMode;
     }
 
+    getEffectiveLightingTime() {
+        return this.timeOfDayPreview.active ?
+            this.timeOfDayPreview.time : this.clock.getTime();
+    }
+
+    getTimeOfDayPreviewState() {
+        const state = this.timeOfDayPreview;
+
+        return Object.assign({}, state, {
+            date: state.date && Object.assign({}, state.date)
+        });
+    }
+
+    /**
+     * Sets a Helsinki-only lighting preview time without changing the operational
+     * clock or the clock mode.
+     * @param {number} minutes - Minutes after midnight in Europe/Helsinki
+     * @returns {Map} Returns itself to allow for method chaining
+     */
+    setTimeOfDayPreview(minutes) {
+        const me = this;
+
+        if (!me.isHelsinkiProfile()) {
+            return me;
+        }
+        const normalizedMinutes = normalizePreviewMinutes(minutes),
+            date = me.timeOfDayPreview.active ? me.timeOfDayPreview.date :
+            getOperatingDateParts(me.clock.getDate());
+
+        me.timeOfDayPreview = {
+            active: true,
+            date,
+            minutes: normalizedMinutes,
+            time: getPreviewTimestamp(date, normalizedMinutes, me.clock.getTimezone())
+        };
+        me._applyTimeOfDayPreview(true);
+        return me;
+    }
+
+    /**
+     * Returns Helsinki lighting and vehicle visibility to live conditions.
+     * @returns {Map} Returns itself to allow for method chaining
+     */
+    clearTimeOfDayPreview() {
+        const me = this;
+
+        if (!me.isHelsinkiProfile() || !me.timeOfDayPreview.active) {
+            return me;
+        }
+        me.timeOfDayPreview = {
+            active: false,
+            date: null,
+            minutes: null,
+            time: null
+        };
+        me._applyTimeOfDayPreview(true);
+        return me;
+    }
+
+    _applyTimeOfDayPreview(transition) {
+        const me = this,
+            state = me.getTimeOfDayPreviewState();
+
+        if (state.active) {
+            if (isRealtimeVehicle(me.markedObject)) {
+                me.markObject();
+            }
+            if (isRealtimeVehicle(me.trackedObject)) {
+                me.trackObject();
+            }
+        }
+        me.setHelsinkiLayerVisibility(
+            'vehicles',
+            me.getHelsinkiLayerVisibility('vehicles')
+        );
+        if (me.clockCtrl) {
+            me.clockCtrl.setTimePreviewState(state);
+        }
+        if (me.initialized) {
+            helpersMapbox.setSunlight(
+                me.map,
+                me.getEffectiveLightingTime(),
+                me.viewMode === 'ground' ? 1 : 0,
+                false,
+                transition
+            );
+            me.lastSunlightCenter = me.map.getCenter();
+            me.lastSunlightTime = me.getEffectiveLightingTime();
+            me.lastSunlightRefresh = Date.now();
+        }
+        me.fire({
+            type: 'timepreview',
+            active: state.active,
+            minutes: state.minutes,
+            time: state.time
+        });
+    }
+
     /**
      * Sets the clock mode.
      * @param {string} mode - Clock mode: 'realtime' or 'playback'
@@ -676,6 +813,251 @@ export default class extends Evented {
         return this.profile === 'helsinki';
     }
 
+    getSeasonState() {
+        if (!this.isHelsinkiProfile()) {
+            return null;
+        }
+        return Object.assign({}, this.season, {
+            loading: !!this._seasonSwitching,
+            error: this._seasonError || false
+        });
+    }
+
+    setSeason(season) {
+        const me = this;
+
+        if (!me.isHelsinkiProfile() || me._seasonSwitching) {
+            return Promise.resolve(false);
+        }
+
+        const nextState = getSeasonState(season),
+            previousState = me.season;
+
+        if (nextState.mode === previousState.mode &&
+            nextState.activeSeason === previousState.activeSeason) {
+            me._updateSeasonUrl(nextState);
+            return Promise.resolve(true);
+        }
+
+        me._seasonSwitching = true;
+        delete me._seasonError;
+        if (me.clockCtrl) {
+            me.clockCtrl.setSeasonState(me.getSeasonState());
+        }
+
+        return me._switchSeasonStyle(nextState.activeSeason)
+            .then(() => {
+                me.season = nextState;
+                me._seasonSwitching = false;
+                me._updateSeasonUrl(nextState);
+                if (me.clockCtrl) {
+                    me.clockCtrl.setSeasonState(me.getSeasonState());
+                }
+                me.fire({
+                    type: 'season',
+                    mode: nextState.mode,
+                    season: nextState.activeSeason
+                });
+                return true;
+            })
+            .catch(error => {
+                me._seasonSwitching = false;
+                me._seasonError = error;
+                console.error('Failed to change season style', error);
+                if (me.clockCtrl) {
+                    me.clockCtrl.setSeasonState(me.getSeasonState());
+                }
+                return false;
+            });
+    }
+
+    refreshAutomaticSeason() {
+        const me = this,
+            automaticState = getSeasonState(null);
+
+        if (me.isHelsinkiProfile() && me.season.mode === 'automatic' &&
+            automaticState.activeSeason !== me.season.activeSeason) {
+            return me.setSeason(null);
+        }
+        return Promise.resolve(false);
+    }
+
+    _updateSeasonUrl(state) {
+        if (typeof window === 'undefined' || !window.history || !window.location) {
+            return;
+        }
+
+        const url = new URL(window.location.href);
+
+        if (state.mode === 'manual') {
+            url.searchParams.set('season', state.activeSeason);
+        } else {
+            url.searchParams.delete('season');
+        }
+        window.history.replaceState(window.history.state, '', url);
+    }
+
+    _loadSeasonStyle(season) {
+        const me = this,
+            cache = me._seasonStyleCache;
+
+        if (cache.has(season)) {
+            return cache.get(season);
+        }
+
+        const promise = fetch(helpers.resolveAssetUrl(getSeasonStylePath(season)))
+            .then(response => {
+                if (!response.ok) {
+                    throw new Error(`Season style request failed (${response.status})`);
+                }
+                return response.json();
+            })
+            .then(style => {
+                validateSeasonStyle(style);
+                return style;
+            })
+            .catch(error => {
+                cache.delete(season);
+                throw error;
+            });
+
+        cache.set(season, promise);
+        return promise;
+    }
+
+    _switchSeasonStyle(season) {
+        const me = this,
+            previousStyle = me._activeSeasonStyle;
+
+        return me._loadSeasonStyle(season).then(style => {
+            try {
+                me._applySeasonStyle(style);
+                me._activeSeasonStyle = style;
+            } catch (error) {
+                if (previousStyle) {
+                    try {
+                        me._applySeasonStyle(previousStyle);
+                    } catch (restoreError) {
+                        console.error('Failed to restore the previous season style', restoreError);
+                    }
+                }
+                throw error;
+            }
+        });
+    }
+
+    _applySeasonStyle(style) {
+        const me = this,
+            map = me.map,
+            currentStyle = map.getStyle(),
+            baseLayerIds = me._seasonBaseLayerIds,
+            currentOrder = Array.from(map.style._order || currentStyle.layers.map(layer => layer.id));
+
+        if (!baseLayerIds || !me._seasonBaseSourceIds) {
+            throw new Error('Season base style has not finished loading');
+        }
+
+        const extraIds = currentOrder.filter(id => !baseLayerIds.has(id) && map.getLayer(id)),
+            targetLayerIds = style.layers.map(layer => layer.id),
+            targetLayerIdSet = new Set(targetLayerIds),
+            desiredOrder = targetLayerIds.slice(),
+            oldModelIds = me._seasonBaseModelIds || new Set(),
+            oldVisibility = me.layerVisibility && new Map(me.layerVisibility.model);
+
+        validateSeasonStyle(style);
+
+        for (const id of currentOrder.filter(id => baseLayerIds.has(id)).reverse()) {
+            if (map.getLayer(id)) {
+                map.removeLayer(id);
+            }
+        }
+        for (const id of me._seasonBaseSourceIds) {
+            if (map.getSource(id)) {
+                map.removeSource(id);
+            }
+        }
+        for (const id of oldModelIds) {
+            if (map.hasModel(id)) {
+                map.removeModel(id);
+            }
+        }
+
+        if (style.glyphs) {
+            map.setGlyphsUrl(style.glyphs);
+        }
+        if (style.sprite && style.sprite !== currentStyle.sprite) {
+            map.style.stylesheet.sprite = style.sprite;
+            map.style._loadIconset(style.sprite);
+        }
+        map.setFog(style.fog || null);
+
+        for (const [id, source] of Object.entries(style.sources)) {
+            map.addSource(id, source);
+        }
+        for (const [id, url] of Object.entries(style.models || {})) {
+            if (!map.hasModel(id)) {
+                map.addModel(id, url);
+            }
+        }
+        for (const layer of style.layers) {
+            map.addLayer(layer);
+        }
+        map.setTerrain(style.terrain || null);
+        map.setSnow(style.snow || null);
+        map.setRain(style.rain || null);
+        if (style.projection) {
+            map.setProjection(style.projection);
+        }
+
+        for (const id of extraIds) {
+            const oldIndex = currentOrder.indexOf(id),
+                nextBaseId = currentOrder.slice(oldIndex + 1)
+                    .find(candidate => targetLayerIdSet.has(candidate) && baseLayerIds.has(candidate));
+
+            if (nextBaseId) {
+                desiredOrder.splice(desiredOrder.indexOf(nextBaseId), 0, id);
+            } else {
+                desiredOrder.push(id);
+            }
+        }
+        let nextId;
+
+        for (const id of desiredOrder.slice().reverse()) {
+            if (map.getLayer(id)) {
+                map.moveLayer(id, nextId);
+                nextId = id;
+            }
+        }
+
+        me._seasonBaseLayerIds = targetLayerIdSet;
+        me._seasonBaseSourceIds = new Set(Object.keys(style.sources));
+        me._seasonBaseModelIds = new Set(Object.keys(style.models || {}));
+
+        if (map.getLayer('poi')) {
+            map.setLayoutProperty('poi', 'text-field', [
+                'coalesce',
+                ['get', `name_${me.lang}`],
+                ['get', 'name_en'],
+                ['get', 'name']
+            ]);
+        }
+        if (me.layerVisibility) {
+            me.styleOpacities = helpersMapbox.getStyleOpacities(map, 'mt3d:opacity-effect');
+            me.layerVisibility.model = new Map();
+            for (const {id, type} of style.layers) {
+                if (helpers.includes(['model', 'fill-extrusion', 'building'], type) || id.startsWith('hd-')) {
+                    me.layerVisibility.model.set(id, (oldVisibility && oldVisibility.get(id)) || 'visible');
+                }
+            }
+            me.updateLayerVisibility();
+            me.refreshMap();
+        }
+        me.setHelsinkiLayerVisibility(
+            'vehicles',
+            me.getHelsinkiLayerVisibility('vehicles')
+        );
+    }
+
     getHelsinkiLayerVisibility(category) {
         return this.helsinkiLayerVisibility.get(category) || 'visible';
     }
@@ -701,9 +1083,14 @@ export default class extends Evented {
                 me.setLayerVisibility(`${entry.sourceId}-stop-alerts`, visibility);
             }
         } else if (category === 'vehicles') {
+            const effectiveVisibility = getEffectiveLayerVisibility(
+                visibility,
+                me.timeOfDayPreview.active
+            );
+
             for (const entry of me.realtimeVehicleData.values()) {
-                me.setLayerVisibility(`${entry.sourceId}-halo`, visibility);
-                me.setLayerVisibility(entry.sourceId, visibility);
+                me.setLayerVisibility(`${entry.sourceId}-halo`, effectiveVisibility);
+                me.setLayerVisibility(entry.sourceId, effectiveVisibility);
             }
         } else if (category === 'ports') {
             for (const entry of me.portSources.values()) {
@@ -1351,10 +1738,35 @@ export default class extends Evented {
                 lang,
                 dict,
                 clock,
-                hour12: me.clock24Hour ? false : undefined
+                hour12: me.clock24Hour ? false : undefined,
+                seasonState: me.isHelsinkiProfile() ? me.getSeasonState() : undefined,
+                timePreviewSupported: me.isHelsinkiProfile(),
+                timePreviewState: me.getTimeOfDayPreviewState()
             });
 
             control.on('change', me.onClockChange.bind(me));
+            control.on('timepreviewchange', event => {
+                try {
+                    if (event.minutes === null) {
+                        me.clearTimeOfDayPreview();
+                    } else {
+                        me.setTimeOfDayPreview(event.minutes);
+                    }
+                } catch (error) {
+                    if (!(error instanceof RangeError)) {
+                        throw error;
+                    }
+                    control.setTimePreviewError(
+                        dict['time-preview-invalid'] ||
+                        'That time is not available on the current date.'
+                    );
+                }
+            });
+            if (me.isHelsinkiProfile()) {
+                control.on('seasonchange', event => {
+                    me.setSeason(event.season);
+                });
+            }
             map.addControl(control);
         }
 
@@ -1547,11 +1959,14 @@ export default class extends Evented {
                     // elapsed real time would explain (a clock-panel jump, mode switch,
                     // etc.). Continuous playback matches speed * elapsed, so the 2x
                     // margin keeps it snapping at any speed.
-                    const transition = moved || Math.abs(now - me.lastSunlightTime) >= clock.speed * elapsed * 2;
+                    const lightingTime = me.getEffectiveLightingTime(),
+                        transition = moved ||
+                            Math.abs(lightingTime - me.lastSunlightTime) >=
+                            clock.speed * elapsed * 2;
 
-                    helpersMapbox.setSunlight(map, now, me.viewMode === 'ground' ? 1 : 0, false, transition);
+                    helpersMapbox.setSunlight(map, lightingTime, me.viewMode === 'ground' ? 1 : 0, false, transition);
                     me.lastSunlightCenter = center;
-                    me.lastSunlightTime = now;
+                    me.lastSunlightTime = lightingTime;
                     me.lastSunlightRefresh = Date.now();
                 }
 
@@ -4094,6 +4509,10 @@ export default class extends Evented {
                     ]
                 }
             }, 'trees');
+            me.setHelsinkiLayerVisibility(
+                'vehicles',
+                me.getHelsinkiLayerVisibility('vehicles')
+            );
             return sourceId;
         }).catch(error => {
             me.realtimeVehicleData.delete(source.id);
@@ -4730,7 +5149,7 @@ export default class extends Evented {
             factorKey = `mt3d:opacity${isUndergroundMode ? '-underground' : ''}`;
 
         helpersMapbox.setStyleOpacities(map, me.styleOpacities, isNotSearchResultMode ? factorKey : [`${factorKey}-route`, factorKey]);
-        helpersMapbox.setSunlight(map, me.clock.getTime(), isUndergroundMode ? 0 : 1, true);
+        helpersMapbox.setSunlight(map, me.getEffectiveLightingTime(), isUndergroundMode ? 0 : 1, true);
         me.setLayerVisibility('hd-area', isUndergroundMode ? 'none' : 'visible');
         me.setLayerVisibility('hd-elevated-area', isUndergroundMode ? 'none' : 'visible');
         me.trafficLayer.setMode(viewMode, searchMode);

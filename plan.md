@@ -1020,6 +1020,329 @@ independent of the tariff-zone feature.
   in the compact (mobile) attribution control, alongside the existing
   Mapbox/OpenStreetMap credits, and that links open in a new tab.
 
+## Seasonal Helsinki map styles
+
+### Product decisions
+
+- Make this feature Helsinki-only. Tokyo behavior and styling remain unchanged.
+- Use four complete local Mapbox style JSON files, one for each season.
+- Treat the current style as the summer style. Initially copy it unchanged to
+  the other three styles so each can later be edited independently in Mapbox
+  Studio and saved back to the project.
+- Support two modes:
+  - **Automatic:** default on every page load; uses the actual current month
+    in the `Europe/Helsinki` time zone.
+  - **Manual:** selecting a season immediately switches to manual mode.
+- Do not persist the selection in local or session storage.
+- Encode a manual choice in `?season=winter|spring|summer|autumn`. A valid
+  parameter initializes Manual mode; an absent or invalid parameter uses
+  Automatic mode.
+- Preserve unrelated query parameters and the camera hash when updating the
+  URL. Selecting Automatic removes the `season` parameter.
+- Include a manual season in shared URLs.
+- Seasonal style changes must never alter the clock, playback, schedules,
+  timetable lookups, or realtime feeds. They only select the Mapbox base
+  style.
+
+Season boundaries:
+
+| Season | Months |
+| --- | --- |
+| Winter | November-March |
+| Spring | April-May |
+| Summer | June-August |
+| Autumn | September-October |
+
+Automatic mode uses the real Helsinki calendar even when the application clock
+is in playback mode. It must not derive the season from simulated dates.
+
+### Separate season state from transit and clock state
+
+Add a small, independently testable season module rather than mixing season
+logic into timetable or realtime code.
+
+Keep the state conceptually:
+
+```js
+{
+    seasonMode: 'automatic' | 'manual',
+    manualSeason: 'winter' | 'spring' | 'summer' | 'autumn' | null,
+    activeSeason: 'winter' | 'spring' | 'summer' | 'autumn'
+}
+```
+
+Responsibilities:
+
+- Map a Helsinki calendar month to a season.
+- Parse and validate the `season` query parameter.
+- Select the active season from URL/Automatic/Manual state.
+- Resolve the matching style asset.
+- Update `history.replaceState` without reloading the page.
+- Recheck Automatic mode when the document becomes visible and at the next
+  Helsinki month boundary.
+
+The season-switching API should emit only season/style-related events. It must
+not call clock-mode, timetable-refresh, static-route-refresh, or realtime
+polling methods.
+
+### Add independent style files
+
+Keep the upstream `assets/style.json` for Tokyo. Add Helsinki season files:
+
+```text
+assets/seasons/style-winter.json
+assets/seasons/style-spring.json
+assets/seasons/style-summer.json
+assets/seasons/style-autumn.json
+```
+
+Each file is a complete, independently editable style. Initially all four are
+copies of the current summer style.
+
+Do not strip application-required anchors when exporting a style from Mapbox
+Studio. Add validation for identifiers relied on by `src/map.js` and plugins,
+including the existing `poi` and `trees` anchors. A Helsinki style with missing
+required anchors should fail explicitly rather than produce partially rendered
+application layers.
+
+Document the Studio workflow:
+
+1. Open/export the matching style JSON from Mapbox Studio.
+2. Save it as the corresponding `assets/seasons/style-<season>.json` file.
+3. Keep required application layer anchors.
+4. Run the style validation and visual checks.
+5. Commit the season file independently of unrelated map changes.
+
+### Select the initial style before Mapbox creation
+
+Extend the existing profile selection in `scripts/gen-index.mjs` and
+`src/map.js` so Helsinki selects its initial season file before constructing
+the Mapbox map.
+
+- No valid `season` parameter: calculate the actual Helsinki season and load
+  that style.
+- Valid `season` parameter: initialize in Manual mode with that style.
+- Invalid parameter: ignore it and initialize in Automatic mode.
+- Tokyo continues to load `assets/style.json`.
+
+Selecting the initial style before map construction avoids a visible summer
+flash and an unnecessary second style load.
+
+### Add the selector to the clock
+
+Extend the existing top-left `ClockControl`; do not add another independent
+top-level control.
+
+Closed clock state:
+
+- Keep the existing date and time.
+- Show the active season in a small localized label beside or below the time.
+
+Expanded state:
+
+- Show **Automatic** and four season buttons.
+- Mark the current mode and active season.
+- Selecting a season immediately enables Manual mode and starts the style
+  switch.
+- Include a clear "Return to Automatic" action; this is equivalent to
+  selecting Automatic.
+- Support keyboard focus, labelled buttons, Escape, and outside-click closing.
+- Disable or serialize season buttons during a style load.
+- Show an explicit loading/error state without obscuring the rest of the map.
+
+Add the season/mode strings to the Finnish dictionary and provide translated
+or fallback labels for the other supported UI languages.
+
+### Preserve application state during a style switch
+
+Mapbox style replacement can remove application-owned sources and layers, so
+changing the base style must use a deliberate restoration path.
+
+Serialize style changes:
+
+1. Queue or ignore a second request while one switch is in progress.
+2. Validate and preload the target style JSON.
+3. Snapshot camera state, visual selections, layer visibility, and any other
+   state affected by `setStyle`.
+4. Call `setStyle` only for the base map style.
+5. Wait for the new style's load event.
+6. Reapply localization and sunlight/light configuration.
+7. Restore application-owned Mapbox, Deck.gl, route, stop, vehicle, port, and
+   plugin overlays from existing in-memory data.
+8. Restore camera and visibility state.
+9. Mark the season switch complete and update the clock label.
+10. On failure, restore the previous style/layers and expose an explicit error.
+
+Reuse idempotent layer-registration methods extracted from initialization in
+`src/map.js`. Do not rerun the whole map initialization, duplicate sources,
+refetch route data, or restart realtime feed lifecycles.
+
+Camera center, zoom, bearing, pitch, selected object, tracking state, layer
+visibility, and loaded transit/realtime data must remain unchanged.
+
+### URL and sharing behavior
+
+- Parse `season` along with the existing options in `public/index.html`.
+- Keep valid values limited to the four defined season identifiers.
+- Use `history.replaceState` when a manual choice is selected or Automatic is
+  restored.
+- Preserve `selection`, `lang`, GTFS overrides, and all other query parameters.
+- Preserve the hash camera position.
+- Update shared selection URLs to include `season` only when the active mode
+  is Manual.
+- Automatic mode does not add a parameter merely because the automatic season
+  is known.
+
+### Testing and acceptance criteria
+
+- Unit-test every month, including the November-March winter range across the
+  year boundary.
+- Verify timezone-based calculation around UTC/Helsinki date boundaries.
+- Verify Automatic mode is unaffected by playback dates and clock speed.
+- Verify absent, valid, invalid, and mixed-case season URL values.
+- Verify Manual selection writes the URL; returning to Automatic removes it.
+- Verify unrelated query parameters and the camera hash are retained.
+- Verify all four style files contain every required application anchor.
+- Verify camera, transit data, selections, tracking, and visibility survive a
+  style switch.
+- Verify rapid consecutive selections resolve in the intended latest state.
+- Verify a failed style load restores the previous style and overlays.
+- Verify switching seasons starts no timetable or realtime network requests
+  and does not reset vehicle positions.
+- Verify Automatic mode updates after a real month boundary or tab
+  visibility change without requiring a reload.
+- Verify the clock selector is keyboard accessible and usable on compact
+  mobile layouts.
+- Add focused unit tests for season logic and style validation, then run the
+  Helsinki application build and a Tokyo regression build.
+
+## Helsinki time-of-day preview feature plan
+
+**Status: implemented.** Add a Helsinki-only lighting preview without enabling the
+Tokyo playback mode. The preview must never be interpreted as historical
+transit playback.
+
+### Product decisions
+
+- Extend the existing top-left `ClockControl`; do not add another independent
+  top-level control or enable the shared `modeControl`.
+- Keep `realtime` as the only Helsinki clock mode. The preview is a separate
+  visual state and must not emit `clockmode` events or activate the legacy
+  `playback` path.
+- Limit the first version to a time of day on the current Helsinki operating
+  date. Do not expose arbitrary dates, playback speed, historical schedule
+  selection, or future/past vehicle simulation.
+- Provide a compact **Preview time of day** action, an accessible 24-hour
+  range control, a read-only displayed time, and a clear **Return to live
+  time** action. A 15-minute step is sufficient for the first version.
+- Label the active state explicitly as a lighting preview. The clock must not
+  imply that the displayed transit data corresponds to the preview time.
+- Do not persist or share preview time in the URL in the first version.
+  Reloading the page always returns to live time.
+- Keep Automatic season selection based on the actual Helsinki month. The
+  preview time must not select a different season style.
+
+### Separate operational and lighting time
+
+- Keep `map.clock` as the operational realtime clock used by transit feeds,
+  timetable panels, service dates, calendar calculations, and schedule
+  boundaries.
+- Add Helsinki preview state with an enabled flag and an absolute timestamp
+  built from the activation date plus the selected local time. Store it
+  separately from `map.clock`.
+- Introduce one effective-lighting-time accessor that returns the preview
+  timestamp while the preview is active and otherwise returns
+  `map.clock.getTime()`.
+- Use the effective lighting time at every `setSunlight` call, including
+  initial map setup, frame-loop updates, map/view refreshes, and season-style
+  restoration. Realtime transit code must continue using `map.clock`.
+- Add small map methods for enabling, updating, and clearing the preview rather
+  than exposing direct mutation of the preview state. Reject invalid times
+  explicitly and keep the methods no-ops outside the Helsinki profile.
+- Clamp repeated slider updates to at most the existing sunlight refresh
+  cadence. Snap to the final value when the user releases the slider, and use
+  a short light transition for discrete preset or reset actions.
+- Continue updating the preview light and `light` event when the map is
+  panned, but do not start the preview clock advancing automatically.
+
+### Realtime vehicle visibility
+
+- Hide Helsinki realtime vehicle halo and symbol layers while preview mode is
+  active, but leave the GeoJSON sources and latest fetched features intact.
+- Continue HSL realtime polling in the background so the current operational
+  state remains fresh and is available immediately when preview mode exits.
+- Recompute effective vehicle visibility from both the layer-panel
+  `vehicles` setting and preview state. Do not overwrite the user's layer
+  preference with preview-only visibility changes.
+- Apply the same visibility rule when a realtime vehicle layer is created
+  after preview activation, when the layer toggle changes, and after a season
+  style switch.
+- Close any popup or tracking state belonging to a realtime HSL vehicle when
+  the preview starts. Static route, stop, port, water-bus, building, and alert
+  visibility and selection must remain unchanged.
+- Service alerts and realtime feed status can remain available because they
+  describe live operations. They must not be presented as data for the
+  preview time.
+- Keep realtime-only plugins on their normal plugin lifecycle because clock
+  mode remains `realtime`. Test the precipitation plugin separately to confirm
+  that it reacts to preview lighting without being disposed or duplicated.
+
+### Clock-control integration and lifecycle
+
+- Keep the existing live date/time and season selector as the default closed
+  state. Show the preview action only in the Helsinki profile.
+- In preview mode, display the selected Helsinki time, a visible preview
+  indicator, and the return-to-live action. The operational date/time remains
+  available to transit panels through `map.clock`.
+- Cancel any uncommitted slider state when Escape, Return to live, or an
+  outside click closes the preview editor.
+- Restore live lighting and effective vehicle visibility deterministically on
+  exit, map removal, and component recreation. Clearing the preview must not
+  clear realtime sources, restart feeds, reload timetable data, call
+  `onClockChange`, or call `stopAll`.
+- Ensure the preview remains active across a season style change and is
+  restored using the effective preview time after the style replacement.
+- Add localized Finnish and English strings. Other supported languages must
+  have safe fallback labels rather than showing raw dictionary keys.
+- Preserve keyboard focus, touch-sized controls, `aria-label`, current slider
+  value, and live-region announcements on compact layouts.
+
+### Implementation order
+
+1. Add isolated preview state and an effective-lighting-time accessor in the
+   map, then route all sunlight updates through it.
+2. Add effective HSL realtime vehicle visibility and verify that late-loading
+   layers also remain hidden during preview.
+3. Extend `ClockControl` with the Helsinki-only preview editor and clear active
+   state styling.
+4. Integrate reset behavior with style switching and map removal.
+5. Add focused API, state, visibility, accessibility, and interaction tests.
+6. Document the distinction between lighting preview and unsupported timetable
+   playback in the user guide and API docs.
+
+### Acceptance criteria
+
+- Entering and leaving preview never changes `getClockMode()` from
+  `realtime`, never emits `clockmode`, and never enters the legacy train/bus
+  playback loops.
+- The sun position, ambient/directional lights, sky sun, shadows, and `light`
+  event reflect the selected time immediately after every supported update
+  path, including map pan and season-style restoration.
+- HSL vehicle layers are hidden throughout preview while their sources,
+  features, polling timestamps, and feature state continue updating.
+- Leaving preview restores the user's configured vehicle-layer visibility and
+  the newest fetched positions without a duplicate refresh request.
+- Selecting a preview time causes no timetable, station, service-alert, vehicle,
+  route, port, or static-data refetch and does not call `stopAll` or
+  `onClockChange`.
+- Automatic and manual season state remains unchanged by preview entry, slider
+  movement, exit, and clock speed. Tokyo mode has no new control or behavior.
+- Midnight, DST transition dates, polar day/night, rapid slider movement,
+  loading the layer after preview activation, and switching seasons during
+  preview all produce explicit, deterministic results.
+- The control is keyboard-operable and usable on mobile; the preview state is
+  clearly distinguishable from live time and existing season selection.
+
 ## Verification strategy
 
 For each phase, run the smallest relevant checks and retain the results:
@@ -1053,3 +1376,7 @@ For each phase, run the smallest relevant checks and retain the results:
    two HSL feeds are verified.
 11. Build the static demo particle plugin, verify lifecycle and rendering
     performance, and only then investigate an optional FMI-backed provider.
+12. Add the seasonal style selector, validate safe style restoration, and
+    then hand off the four style files for independent Mapbox Studio editing.
+13. Add the isolated Helsinki time-of-day preview after the lighting and
+    realtime-visibility invariants above are covered by focused tests.

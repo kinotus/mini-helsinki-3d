@@ -34,6 +34,20 @@ When Playback Mode is turned on, the “Edit date & time” button and the “+�
 
 <img :src="$withBase('/images/clock-playback.jpg')" style="width: 162.5px;"> <img :src="$withBase('/images/clock-edit.jpg')" style="width: 337px; vertical-align: top;">
 
+## Helsinki Time-of-day Preview
+
+In the Helsinki profile, click or tap **Preview time of day** below the clock
+to preview the map lighting at another time on the current operating day. Drag
+the 24-hour slider in 15-minute steps and select **Return to live time** to
+restore current lighting.
+
+This preview changes only sunlight, sky color, and shadows. It does not enter
+Playback Mode, move vehicles according to a historical timetable, or change the
+data used by station timetable panels. Realtime vehicle markers are hidden
+while the preview is active, but realtime polling continues in the background.
+Automatic season selection continues to follow the real Helsinki calendar
+month.
+
 ## Eco Mode
 
 <img :src="$withBase('/images/battery-icon.jpg')" style="width: 59px; vertical-align: top;">

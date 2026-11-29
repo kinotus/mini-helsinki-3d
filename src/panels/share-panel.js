@@ -24,10 +24,17 @@ export default class {
             }, container);
 
         button.onclick = () => {
+            const url = new URL(configs.shareUrl),
+                season = map.getSeasonState();
+
+            url.searchParams.set('selection', id);
+            if (season && season.mode === 'manual') {
+                url.searchParams.set('season', season.activeSeason);
+            }
             window.navigator.share({
                 title: isStation ? dict['my-station'] : dict['my'].replace('$1', dict[type]),
                 text: isStation ? dict['on-station'] : dict['on-this'].replace('$1', dict[type]),
-                url: `${configs.shareUrl}?selection=${id}`
+                url: url.href
             }).then(() => {
                 showNotification(map.container, dict['shared']);
             }).catch(() => {

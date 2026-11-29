@@ -107,6 +107,13 @@ When the terminal reports that the dev server is running, open
 and enter that URL. The development server rebuilds the bundle when source
 files change; reload the browser or Simple Browser to see the update.
 
+Helsinki map seasons use separate complete styles in `assets/seasons/`. The
+files are named `style-winter.json`, `style-spring.json`, `style-summer.json`,
+and `style-autumn.json`, and can be exported from Mapbox Studio independently.
+Keep the `poi` and `trees` layers when editing these styles because the
+application uses them as ordering anchors. Automatic season selection is the
+default; a manual selection is shareable with `?season=<season>`.
+
 For a production build, run:
 
 ```bash
@@ -144,6 +151,13 @@ Clicking a pier opens a lightweight page linking to the
 in Finnish. Mini Helsinki 3D does not include water bus vessel positions or
 schedules; the official Helsinki page is the source for operational
 information.
+
+Use the standalone [`Mapbox Style Color Editor`](public/mapbox-style-color-editor.html)
+to inspect and edit the literal palette in any Mapbox v8 style file. Open it
+directly in a browser or, after `npm run build-pages`, at
+`/mapbox-style-color-editor.html`. The editor groups identical colors,
+supports HEX/RGB/HSL values and alpha, and saves only changed color values while
+preserving the rest of the JSON formatting.
 
 The Helsinki profile polls the documented HSL GTFS-RT v2 service-alert and
 vehicle-position endpoints. Service alerts update every five minutes and appear

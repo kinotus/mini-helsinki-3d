@@ -33,6 +33,7 @@
 			matchGtfsUrl = location.search.match(/gtfsurl=(.*?)(?:&|$)/),
 			matchVehiclePositionUrl = location.search.match(/gtfsvpurl=(.*?)(?:&|$)/),
 			matchGtfsColor = location.search.match(/gtfscolor=(.*?)(?:&|$)/),
+			matchSeason = location.search.match(/season=(.*?)(?:&|$)/),
 			matchHash = location.hash.match(/[^\d\.\-]*([\d\.\-]*)\/?([\d\.\-]*)\/?([\d\.\-]*)\/?([\d\.\-]*)\/?([\d\.\-]*)/),
 			options = {
 				container: 'map',
@@ -45,6 +46,9 @@
 		}
 		if (matchSelection) {
 			options.selection = decodeURIComponent(matchSelection[1]);
+		}
+		if (matchSeason) {
+			options.season = decodeURIComponent(matchSeason[1]);
 		}
 		if (matchHash[1]) {
 			options.zoom = +matchHash[1];

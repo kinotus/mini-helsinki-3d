@@ -136,6 +136,32 @@ Returns the current clock mode.
 
 ---
 
+### **`getTimeOfDayPreviewState()`**
+
+Returns a copy of the Helsinki time-of-day preview state. Other profiles
+return an inactive state.
+
+#### Returns
+
+[`Object`](https://developer.mozilla.org/docs/Web/JavaScript/Reference/Global_Objects/Object):
+The state has `active`, `date`, `minutes`, and `time` properties. The `date`
+property is the active operating date, `minutes` is the selected minute after
+midnight, and `time` is the corresponding Unix timestamp in milliseconds.
+
+---
+
+### **`clearTimeOfDayPreview()`**
+
+Returns a Helsinki lighting preview to the live clock and restores the user's
+realtime-vehicle layer visibility. It does not change the clock mode or
+restart feeds.
+
+#### Returns
+
+[`Map`](./map.md): Returns itself to allow for method chaining.
+
+---
+
 ### **`getEcoMode()`**
 
 Returns the current eco mode.
@@ -392,6 +418,26 @@ Sets the clock mode. In the real-time clock mode (`'realtime'`), trains and airp
 
 ---
 
+### **`setTimeOfDayPreview(minutes)`**
+
+Sets a Helsinki-only time-of-day lighting preview on the current operating
+day without changing the operational clock or clock mode. The operating day
+starts at 03:00 in `Europe/Helsinki`. Realtime vehicle layers are hidden while
+the preview is active, but their feeds and data remain live.
+
+#### Parameters
+
+**`minutes`** ([`number`](https://developer.mozilla.org/docs/Web/JavaScript/Reference/Global_Objects/Number))
+An integer from `0` through `1439`, representing the minute after midnight.
+For example, `720` selects 12:00. A time that does not exist because of a
+daylight-saving transition throws a `RangeError`.
+
+#### Returns
+
+[`Map`](./map.md): Returns itself to allow for method chaining.
+
+---
+
 ### **`setEcoMode(mode)`**
 
 Sets the eco mode. In the normal mode (`'normal'`), the frame rate for train and airplane animations will be set to 60. In the eco mode (`'eco'`), the frame rate will be set to the [`Map`](./map.md) constructor option `ecoFrameRate`.
@@ -537,6 +583,24 @@ Fired when the clock mode is changed.
 #### Properties
 
 **`mode`** ([`string`](https://developer.mozilla.org/docs/Web/JavaScript/Reference/Global_Objects/String)): A string representing the clock mode. Either `'realtime'` or `'playback'`.
+
+---
+
+### **`timepreview`**
+
+Fired when the Helsinki time-of-day lighting preview is activated, changed,
+or cleared.
+
+**Type** [`Object`](https://developer.mozilla.org/docs/Web/JavaScript/Reference/Global_Objects/Object)
+
+#### Properties
+
+**`active`** ([`boolean`](https://developer.mozilla.org/docs/Web/JavaScript/Reference/Global_Objects/Boolean)):
+Whether the preview is active.<br>
+**`minutes`** ([`number`](https://developer.mozilla.org/docs/Web/JavaScript/Reference/Global_Objects/Number) | `null`):
+The preview minute after midnight, or `null` for live time.<br>
+**`time`** ([`number`](https://developer.mozilla.org/docs/Web/JavaScript/Reference/Global_Objects/Number) | `null`):
+The preview Unix timestamp in milliseconds, or `null` for live time.
 
 ---
 
